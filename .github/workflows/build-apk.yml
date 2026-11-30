@@ -16,12 +16,25 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # Gagal lebih awal dengan pesan jelas kalau file proyek tidak ada di root repo
-      - name: Cek struktur proyek
+      # Gagal lebih awal dengan pesan jelas kalau ada file proyek yang tidak terunggah ke repo
+      # (unggah lewat web GitHub dibatasi 100 file per kali, jadi file sering tertinggal)
+      - name: Cek kelengkapan file proyek
         run: |
-          ls -la
-          if [ ! -f settings.gradle.kts ] || [ ! -d app ]; then
-            echo "::error::settings.gradle.kts atau folder app/ tidak ada di root repo. Pastikan isi zip (bukan folder pembungkusnya) diunggah ke root."
+          missing=0
+          for f in settings.gradle.kts build.gradle.kts gradle.properties \
+                   gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties \
+                   app/build.gradle.kts app/proguard-rules.pro \
+                   app/src/main/AndroidManifest.xml app/src/main/java/com/example/MainActivity.kt \
+                   app/src/main/java/com/masgumai/iot/IotApplication.kt \
+                   app/src/main/res/values/strings.xml; do
+            if [ ! -f "$f" ]; then
+              echo "::error::File wajib tidak ada di repo: $f"
+              missing=1
+            fi
+          done
+          echo "Jumlah file di repo: $(git ls-files | wc -l) (zip asli berisi sekitar 110 file)"
+          if [ "$missing" -ne 0 ]; then
+            echo "::error::Proyek belum lengkap di repo. Unggah ulang dengan GitHub Desktop atau git (bukan drag-drop web)."
             exit 1
           fi
 
