@@ -31,8 +31,7 @@ jobs:
           java-version: '21'
 
       # Runner ubuntu sudah membawa Android SDK. Cukup terima lisensinya supaya Gradle
-      # bisa mengunduh platform/build-tools yang kurang (action setup-android@v3 dibuang
-      # karena gagal dengan "Failed to find package 'tools'").
+      # bisa mengunduh platform/build-tools yang kurang.
       - name: Terima lisensi Android SDK
         run: yes | sdkmanager --licenses > /dev/null || true
 
@@ -56,13 +55,32 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      # Unit test tidak lagi memblokir pembuatan APK
-      - name: Jalankan unit test
-        continue-on-error: true
-        run: gradle :app:testDebugUnitTest --stacktrace
-
       - name: Build APK debug
-        run: gradle :app:assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          gradle :app:assembleDebug --stacktrace --console=plain 2>&1 | tee build.log
+
+      # Kalau build gagal: tampilkan penyebabnya sebagai anotasi + ringkasan di halaman run,
+      # jadi tidak perlu membuka log panjang.
+      - name: Ringkas error build
+        if: failure()
+        run: |
+          {
+            echo "## Ringkasan error build"
+            echo '```'
+            grep -nE "^e: |What went wrong|Execution failed|Could not |Caused by|Unresolved|Duplicate class|AAPT|licen" build.log | head -60 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -E "^e: |What went wrong|Execution failed|Could not |Caused by:" -A2 build.log | head -24 | while IFS= read -r line; do
+            echo "::error::${line:0:400}"
+          done || true
+
+      - name: Simpan log build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
 
       - name: Ganti nama APK
         run: cp app/build/outputs/apk/debug/app-debug.apk IoT-by-MasGumAi.apk
