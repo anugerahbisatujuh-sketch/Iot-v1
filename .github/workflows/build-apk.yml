@@ -30,7 +30,11 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - uses: android-actions/setup-android@v3
+      # Runner ubuntu sudah membawa Android SDK. Cukup terima lisensinya supaya Gradle
+      # bisa mengunduh platform/build-tools yang kurang (action setup-android@v3 dibuang
+      # karena gagal dengan "Failed to find package 'tools'").
+      - name: Terima lisensi Android SDK
+        run: yes | sdkmanager --licenses > /dev/null || true
 
       # Proyek tidak menyertakan gradlew / gradle-wrapper.jar, jadi Gradle dipasang langsung
       - uses: gradle/actions/setup-gradle@v4
