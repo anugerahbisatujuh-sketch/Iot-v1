@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">IoT by MasGum.Ai</string>
+    <string name="app_tagline">Kontrol Smart Home WiFi Lokal</string>
+
+    <!-- Navigasi -->
+    <string name="nav_home">Beranda</string>
+    <string name="nav_add_device">Tambah</string>
+    <string name="nav_rooms_scenes">Ruangan &amp; Scene</string>
+    <string name="nav_settings">Pengaturan</string>
+    <string name="nav_capabilities">Kemampuan HP</string>
+
+    <!-- Izin & Keamanan -->
+    <string name="perm_mic_title">Izin Mikrofon Diperlukan</string>
+    <string name="perm_mic_rationale">IoT by MasGum.Ai memerlukan izin mikrofon untuk mendengarkan perintah suara Bahasa Indonesia secara langsung di perangkat Anda.</string>
+    <string name="perm_mic_grant">Izinkan Mikrofon</string>
+    <string name="perm_mic_denied">Akses mikrofon ditolak. Anda tetap dapat mengontrol semua perangkat menggunakan tombol di layar.</string>
+    <string name="security_confirm_title">Konfirmasi Keamanan Diperlukan</string>
+    <string name="security_biometric_title">Verifikasi Keamanan</string>
+    <string name="security_biometric_subtitle">Gunakan sidik jari, wajah, atau PIN perangkat untuk melanjutkan</string>
+</resources>

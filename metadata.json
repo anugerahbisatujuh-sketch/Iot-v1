@@ -1,0 +1,6 @@
+{
+  "name": "IoT by MasGum.Ai",
+  "description": "Aplikasi smart home WiFi lokal dengan arsitektur plugin driver dan kontrol suara Bahasa Indonesia.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
