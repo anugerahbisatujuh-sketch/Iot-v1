@@ -1,0 +1,67 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Memasang Android SDK dan menerima lisensinya (AGP butuh ini untuk compileSdk 36.1)
+      - uses: android-actions/setup-android@v3
+
+      # Proyek tidak menyertakan gradlew / gradle-wrapper.jar, jadi Gradle dipasang langsung
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      # build.gradle.kts merujuk debug.keystore di root proyek, tetapi file itu sengaja
+      # di-.gitignore. Pakai keystore dari secret (agar tanda tangan APK konsisten antar
+      # build dan bisa di-update tanpa uninstall), atau buat baru kalau secret belum ada.
+      - name: Siapkan debug.keystore
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            echo "$DEBUG_KEYSTORE_B64" | base64 -d > debug.keystore
+          else
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Jalankan unit test
+        run: gradle :app:testDebugUnitTest --stacktrace
+
+      - name: Build APK debug
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Ganti nama APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk IoT-by-MasGumAi.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IoT-by-MasGumAi-apk
+          path: IoT-by-MasGumAi.apk
+
+      # Kalau push tag (mis. v1.0.0), APK juga dipasang di halaman Releases
+      - name: Publikasikan ke Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: IoT-by-MasGumAi.apk
