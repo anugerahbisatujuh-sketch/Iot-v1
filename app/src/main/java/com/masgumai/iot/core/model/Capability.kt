@@ -89,4 +89,54 @@ sealed class Capability {
         val unit: String,
         val label: String = "Pembacaan"
     ) : Capability()
+
+    @Serializable
+    @SerialName("remote_keys")
+    data object RemoteKeys : Capability()
+
+    @Serializable
+    @SerialName("touchpad")
+    data object Touchpad : Capability()
+
+    @Serializable
+    @SerialName("app_launcher")
+    data object AppLauncher : Capability()
+
+    @Serializable
+    @SerialName("text_input")
+    data object TextInput : Capability()
+
+    @Serializable
+    @SerialName("channel_control")
+    data object ChannelControl : Capability()
+
+    @Serializable
+    @SerialName("media_control")
+    data object MediaControl : Capability()
+
+    @Serializable
+    @SerialName("display_light")
+    data object DisplayLight : Capability()
+
+    @Serializable
+    @SerialName("turbo_mode")
+    data object TurboMode : Capability()
+
+    @Serializable
+    @SerialName("quiet_mode")
+    data object QuietMode : Capability()
+
+    @Serializable
+    @SerialName("vertical_swing")
+    data class VerticalSwing(
+        val options: List<String> = listOf(
+            "Mati",
+            "Penuh",
+            "Atas",
+            "Tengah-Atas",
+            "Tengah",
+            "Tengah-Bawah",
+            "Bawah"
+        )
+    ) : Capability()
 }

@@ -23,6 +23,15 @@ data class DiscoveredDevice(
     val rawMetadata: Map<String, String> = emptyMap()
 )
 
+data class UnsupportedDiscoveredDevice(
+    val tempId: String,
+    val name: String,
+    val brand: String,
+    val address: String,
+    val modelInfo: String? = null,
+    val protocolHint: String
+)
+
 data class PairingInput(
     val values: Map<String, String> = emptyMap(),
     val customName: String? = null,

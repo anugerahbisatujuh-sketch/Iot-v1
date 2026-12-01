@@ -1,6 +1,7 @@
 package com.masgumai.iot.ui.screens
 
 import android.Manifest
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -34,11 +35,19 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.PauseCircleOutline
+import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SettingsRemote
+import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.Troubleshoot
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -76,11 +85,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.masgumai.iot.core.model.Capability
 import com.masgumai.iot.core.model.Command
 import com.masgumai.iot.core.model.Device
 import com.masgumai.iot.core.model.DeviceType
 import com.masgumai.iot.core.model.Scene
 import com.masgumai.iot.core.system.PhoneCapabilitiesSnapshot
+import com.masgumai.iot.data.preferences.VoiceControlMode
+import com.masgumai.iot.drivers.gree.GreeDriver
+import com.masgumai.iot.drivers.gree.GreeProtocolMode
+import com.masgumai.iot.drivers.gree.GreeProtocolVersion
 import com.masgumai.iot.ui.components.AddDeviceDashedTileCard
 import com.masgumai.iot.ui.components.DeviceIllustrationIcon
 import com.masgumai.iot.ui.components.EditDeviceDialog
@@ -118,6 +132,15 @@ fun HomeScreen(
     onRefreshCapabilities: () -> Unit,
     onOpenAddDevice: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenVoiceSettings: () -> Unit = {},
+    onActivate24hVoice: () -> Unit = {},
+    onSwitchToManualVoice: () -> Unit = {},
+    onPauseVoice24h: (Int) -> Unit = {},
+    onResumeVoice24h: () -> Unit = {},
+    onOpenRemote: (Device) -> Unit,
+    onOpenLiveView: (Device) -> Unit = {},
+    onUpdateGreeProtocolMode: (Device, GreeProtocolMode) -> Unit = { _, _ -> },
+    onOpenGreeDiagnostics: () -> Unit = {},
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -136,6 +159,18 @@ fun HomeScreen(
         } else {
             onNotify("Izin mikrofon ditolak. Anda tetap dapat mengetik perintah di lembar suara atau memakai kontrol layar.")
             onOpenVoiceSheet(false)
+        }
+    }
+
+    val voice24hPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        onRefreshCapabilities()
+        val micGranted = results[Manifest.permission.RECORD_AUDIO] == true || capabilitiesSnapshot.hasRecordAudioPermission
+        if (micGranted) {
+            onActivate24hVoice()
+        } else {
+            onNotify("Izin mikrofon diperlukan untuk mengaktifkan Mode Suara 24 Jam.")
         }
     }
 
@@ -329,6 +364,48 @@ fun HomeScreen(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
+                val supportsRemoteDetail = detailDevice.type == DeviceType.TV ||
+                    detailDevice.capabilities.any { it is Capability.RemoteKeys || it is Capability.Touchpad }
+                if (supportsRemoteDetail) {
+                    Button(
+                        onClick = {
+                            val target = detailDevice
+                            detailDeviceId = null
+                            onOpenRemote(target)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BluePrimary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("detail_open_remote_${detailDevice.id}")
+                    ) {
+                        Icon(Icons.Outlined.SettingsRemote, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Buka Remote TV Lengkap", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (detailDevice.type == DeviceType.CAMERA) {
+                    Button(
+                        onClick = {
+                            val target = detailDevice
+                            detailDeviceId = null
+                            onOpenLiveView(target)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BluePrimary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("detail_open_live_view_${detailDevice.id}")
+                    ) {
+                        Icon(Icons.Outlined.Videocam, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Buka Live View CCTV", fontWeight = FontWeight.Bold)
+                    }
+                }
+
                 detailDevice.capabilities.forEach { capability ->
                     RenderCapabilityControl(
                         deviceId = detailDevice.id,
@@ -336,6 +413,71 @@ fun HomeScreen(
                         state = detailDevice.state,
                         onCommand = { cmd -> onDeviceCommand(detailDevice, cmd) }
                     )
+                }
+
+                if (detailDevice.driverId == GreeDriver.DRIVER_ID) {
+                    val selectedMode = GreeProtocolMode.fromId(detailDevice.metadata[GreeDriver.META_PROTOCOL_MODE])
+                    val detectedVer = GreeProtocolVersion.fromMetadata(detailDevice.metadata[GreeDriver.META_PROTOCOL])
+                    val firmwareVer = detailDevice.metadata[GreeDriver.META_FIRMWARE_VER]
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("gree_advanced_section")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Lanjutan — Protokol AC Gree",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = buildString {
+                                    append("Terdeteksi: ${detectedVer?.displayLabel ?: "Auto"}")
+                                    if (!firmwareVer.isNullOrBlank()) append(" • ver $firmwareVer")
+                                    if (!detailDevice.macAddress.isNullOrBlank()) append(" • MAC ${detailDevice.macAddress}")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                GreeProtocolMode.entries.forEach { mode ->
+                                    FilterChip(
+                                        selected = selectedMode == mode,
+                                        onClick = { onUpdateGreeProtocolMode(detailDevice, mode) },
+                                        label = { Text(mode.labelId) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("gree_protocol_${mode.id}")
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    detailDeviceId = null
+                                    onOpenGreeDiagnostics()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("gree_detail_open_diagnostics")
+                            ) {
+                                Icon(Icons.Outlined.Troubleshoot, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Diagnosa AC Gree")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -426,6 +568,30 @@ fun HomeScreen(
                 // 2. Banner status rumah dinamis (tidak pernah menampilkan Aman jika belum terverifikasi)
                 item(span = { GridItemSpan(columnCount) }) {
                     HomeDynamicStatusBanner(devices = uiState.activeDevices)
+                }
+
+                // 2b. Chip status mode kendali suara (di bawah banner): "Mode Manual" atau "Mendengarkan 'Halo MasGum'"
+                item(span = { GridItemSpan(columnCount) }) {
+                    HomeVoiceModeChipRow(
+                        preferences = uiState.preferences,
+                        onToggleMode = {
+                            if (uiState.preferences.voiceControlMode == VoiceControlMode.ALWAYS_ON_24H) {
+                                onSwitchToManualVoice()
+                            } else {
+                                val perms = buildList {
+                                    add(Manifest.permission.RECORD_AUDIO)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        add(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                }
+                                voice24hPermissionLauncher.launch(perms.toTypedArray())
+                            }
+                        },
+                        onPause15m = { onPauseVoice24h(15) },
+                        onPause1h = { onPauseVoice24h(60) },
+                        onResume = onResumeVoice24h,
+                        onOpenVoiceSettings = onOpenVoiceSettings
+                    )
                 }
 
                 // Penanda Mode Demo jika aktif
@@ -528,11 +694,23 @@ fun HomeScreen(
                     }
                 } else {
                     items(uiState.filteredDevices, key = { it.id }) { device ->
+                        val supportsRemote = device.type == DeviceType.TV ||
+                            device.capabilities.any { it is Capability.RemoteKeys || it is Capability.Touchpad }
                         HomeDeviceTileCard(
                             device = device,
                             onCardClick = { detailDeviceId = device.id },
                             onCardLongPress = { longPressDevice = device },
-                            onQuickAction = { cmd -> onDeviceCommand(device, cmd) }
+                            onQuickAction = { cmd -> onDeviceCommand(device, cmd) },
+                            onOpenRemote = if (supportsRemote) {
+                                { onOpenRemote(device) }
+                            } else {
+                                null
+                            },
+                            onOpenLiveView = if (device.type == DeviceType.CAMERA) {
+                                { onOpenLiveView(device) }
+                            } else {
+                                null
+                            }
                         )
                     }
 
@@ -695,6 +873,123 @@ private fun HomeDynamicStatusBanner(devices: List<Device>) {
                 contentDescription = model.title,
                 tint = model.accentColor,
                 modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeVoiceModeChipRow(
+    preferences: com.masgumai.iot.data.preferences.UserPreferences,
+    onToggleMode: () -> Unit,
+    onPause15m: () -> Unit,
+    onPause1h: () -> Unit,
+    onResume: () -> Unit,
+    onOpenVoiceSettings: () -> Unit
+) {
+    val is24h = preferences.voiceControlMode == VoiceControlMode.ALWAYS_ON_24H
+    val isPaused = is24h && preferences.voicePausedUntilMillis > System.currentTimeMillis()
+    val chipLabel = if (is24h) "Mendengarkan 'Halo MasGum'" else "Mode Manual"
+
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        item {
+            Surface(
+                onClick = onToggleMode,
+                shape = RoundedCornerShape(50),
+                color = if (is24h && !isPaused) GreenOnContainer else MaterialTheme.colorScheme.surface,
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("home_voice_mode_chip")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (is24h) Icons.Outlined.Hearing else Icons.Outlined.TouchApp,
+                        contentDescription = chipLabel,
+                        tint = if (is24h && !isPaused) GreenOn else BluePrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = chipLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (is24h && !isPaused) GreenOn else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        if (is24h) {
+            if (isPaused) {
+                item {
+                    AssistChip(
+                        onClick = onResume,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.PlayCircleOutline,
+                                contentDescription = null,
+                                tint = BluePrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        label = { Text("Lanjutkan Suara") },
+                        modifier = Modifier.testTag("home_voice_resume_chip")
+                    )
+                }
+            } else {
+                item {
+                    AssistChip(
+                        onClick = onPause15m,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.PauseCircleOutline,
+                                contentDescription = null,
+                                tint = AmberWarning,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        label = { Text("Jeda 15m") },
+                        modifier = Modifier.testTag("home_voice_pause_15m_chip")
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = onPause1h,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.PauseCircleOutline,
+                                contentDescription = null,
+                                tint = AmberWarning,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        label = { Text("Jeda 1j") },
+                        modifier = Modifier.testTag("home_voice_pause_1h_chip")
+                    )
+                }
+            }
+        }
+
+        item {
+            AssistChip(
+                onClick = onOpenVoiceSettings,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = null,
+                        tint = BluePrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                label = { Text("Pengaturan Suara") },
+                modifier = Modifier.testTag("home_open_voice_settings_chip")
             )
         }
     }

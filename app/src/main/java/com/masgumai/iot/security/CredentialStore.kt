@@ -59,6 +59,10 @@ class CredentialStore @Inject constructor(
         return prefs.getString(composeKey(deviceId, key), null)
     }
 
+    fun removeSecret(deviceId: String, key: String) {
+        prefs.edit().remove(composeKey(deviceId, key)).apply()
+    }
+
     fun removeDeviceSecrets(deviceId: String) {
         val prefix = "${deviceId}::"
         val editor = prefs.edit()

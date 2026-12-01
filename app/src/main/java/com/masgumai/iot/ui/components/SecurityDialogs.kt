@@ -40,6 +40,8 @@ fun SecurityConfirmationDialog(
             "Perintah \"${pending.command.describeId()}\" pada perangkat \"${pending.device.name}\" (sumber: ${pending.sourceLabel}) memerlukan konfirmasi keamanan dan verifikasi biometrik atau PIN perangkat."
         is PendingSecurityAction.SceneExecution ->
             "Scene \"${pending.scene.name}\" berisi aksi sensitif (seperti membuka gerbang atau kunci pintu). Lanjutkan dengan verifikasi biometrik/PIN perangkat?"
+        is PendingSecurityAction.OpenCameraLiveView ->
+            "Tampilan Live View CCTV \"${pending.device.name}\" dilindungi. Verifikasi sidik jari, wajah, atau PIN perangkat untuk melanjutkan."
     }
 
     AlertDialog(

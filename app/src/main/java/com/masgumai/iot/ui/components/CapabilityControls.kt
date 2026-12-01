@@ -26,6 +26,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,6 +76,8 @@ import com.masgumai.iot.core.model.Capability
 import com.masgumai.iot.core.model.Command
 import com.masgumai.iot.core.model.Device
 import com.masgumai.iot.core.model.DeviceState
+import com.masgumai.iot.core.model.MediaAction
+import com.masgumai.iot.drivers.onvif.OnvifProtocol
 import com.masgumai.iot.transport.RtspPlayerView
 import com.masgumai.iot.ui.theme.AmberGlow
 import com.masgumai.iot.ui.theme.EmeraldOnline
@@ -311,6 +316,16 @@ fun RenderCapabilityControl(
         is Capability.VideoStream -> VideoStreamControl(capability.url, onCommand)
         is Capability.VacuumControl -> VacuumControlRow(capability, state.vacuumStatus, onCommand)
         is Capability.SensorReading -> SensorReadingControl(capability, state.sensorValue)
+        Capability.ChannelControl -> ChannelQuickControl(onCommand)
+        Capability.MediaControl -> MediaQuickControl(onCommand)
+        Capability.DisplayLight -> DisplayLightControl(deviceId, state.displayLightOn ?: false, onCommand)
+        Capability.TurboMode -> TurboModeControl(deviceId, state.isTurbo ?: false, onCommand)
+        Capability.QuietMode -> QuietModeControl(deviceId, state.isQuiet ?: false, onCommand)
+        is Capability.VerticalSwing -> VerticalSwingControl(capability, state.verticalSwing, onCommand)
+        Capability.RemoteKeys,
+        Capability.Touchpad,
+        Capability.AppLauncher,
+        Capability.TextInput -> Unit // Ditampilkan lengkap pada RemotePanel / RemoteScreen
     }
 }
 
@@ -737,13 +752,23 @@ private fun VideoStreamControl(
     onCommand: (Command) -> Unit
 ) {
     var showStream by remember { mutableStateOf(false) }
+    val sanitizedUrl = remember(url) { OnvifProtocol.stripRtspCredentials(url) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Live View CCTV (RTSP)", style = MaterialTheme.typography.labelLarge)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Live View CCTV (RTSP)", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = sanitizedUrl,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             FilledTonalButton(
                 onClick = {
                     showStream = !showStream
@@ -758,7 +783,7 @@ private fun VideoStreamControl(
         }
         AnimatedVisibility(visible = showStream) {
             RtspPlayerView(
-                rtspUrl = url,
+                rtspUrl = sanitizedUrl,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(200.dp)
@@ -843,6 +868,191 @@ private fun SensorReadingControl(
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+    }
+}
+
+@Composable
+private fun ChannelQuickControl(onCommand: (Command) -> Unit) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("Channel TV", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalIconButton(
+                    onClick = { onCommand(Command.ChannelDown) },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Channel sebelumnya")
+                }
+                FilledTonalIconButton(
+                    onClick = { onCommand(Command.ChannelUp) },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = "Channel berikutnya")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaQuickControl(onCommand: (Command) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        FilledTonalButton(
+            onClick = { onCommand(Command.Media(MediaAction.PLAY)) },
+            modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+        ) {
+            Icon(Icons.Outlined.PlayArrow, contentDescription = null)
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Putar")
+        }
+        OutlinedButton(
+            onClick = { onCommand(Command.Media(MediaAction.PAUSE)) },
+            modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+        ) {
+            Icon(Icons.Outlined.Pause, contentDescription = null)
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Jeda")
+        }
+        OutlinedButton(
+            onClick = { onCommand(Command.Media(MediaAction.STOP)) },
+            modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+        ) {
+            Icon(Icons.Outlined.Stop, contentDescription = null)
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Stop")
+        }
+    }
+}
+
+@Composable
+private fun DisplayLightControl(
+    deviceId: String,
+    isOn: Boolean,
+    onCommand: (Command) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Lampu Display AC", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = if (isOn) "Menyala" else "Mati",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = isOn,
+            onCheckedChange = { onCommand(Command.SetDisplayLight(it)) },
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("switch_display_light_$deviceId")
+        )
+    }
+}
+
+@Composable
+private fun TurboModeControl(
+    deviceId: String,
+    isTurbo: Boolean,
+    onCommand: (Command) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Mode Turbo", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = if (isTurbo) "Aktif (pendinginan cepat)" else "Tidak aktif",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = isTurbo,
+            onCheckedChange = { onCommand(Command.SetTurbo(it)) },
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("switch_turbo_$deviceId")
+        )
+    }
+}
+
+@Composable
+private fun QuietModeControl(
+    deviceId: String,
+    isQuiet: Boolean,
+    onCommand: (Command) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Mode Senyap (Quiet)", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = if (isQuiet) "Aktif (suara hening)" else "Tidak aktif",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = isQuiet,
+            onCheckedChange = { onCommand(Command.SetQuiet(it)) },
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("switch_quiet_$deviceId")
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VerticalSwingControl(
+    cap: Capability.VerticalSwing,
+    currentSwing: String?,
+    onCommand: (Command) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Swing Atas-Bawah", style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            cap.options.forEach { option ->
+                val selected = currentSwing.equals(option, ignoreCase = true)
+                FilterChip(
+                    selected = selected,
+                    onClick = { onCommand(Command.SetVerticalSwing(option)) },
+                    label = { Text(option) },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                )
+            }
         }
     }
 }

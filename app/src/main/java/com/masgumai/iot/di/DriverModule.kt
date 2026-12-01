@@ -7,7 +7,7 @@ import com.masgumai.iot.drivers.gree.GreeProtocolV1
 import com.masgumai.iot.drivers.lgwebos.LgWebOsDriver
 import com.masgumai.iot.drivers.stubs.GenericHttpDriver
 import com.masgumai.iot.drivers.stubs.MqttBridgeDriver
-import com.masgumai.iot.drivers.stubs.OnvifCameraDriver
+import com.masgumai.iot.drivers.onvif.OnvifCameraDriver
 import com.masgumai.iot.drivers.stubs.SmartGateDriver
 import com.masgumai.iot.drivers.stubs.SmartLockDriver
 import com.masgumai.iot.drivers.stubs.TuyaLocalDriver

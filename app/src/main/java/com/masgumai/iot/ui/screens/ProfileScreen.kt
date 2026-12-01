@@ -19,10 +19,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Troubleshoot
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -59,6 +61,8 @@ fun ProfileScreen(
     onNicknameSave: (String) -> Unit,
     onToggleDemoMode: (Boolean) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenVoiceSettings: () -> Unit = {},
+    onOpenGreeDiagnostics: () -> Unit = {},
     onOpenCapabilities: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -250,6 +254,16 @@ fun ProfileScreen(
             // Tautan menu
             item {
                 ProfileLinkRow(
+                    icon = Icons.Outlined.Mic,
+                    title = "Pengaturan Suara",
+                    subtitle = "${preferences.voiceControlMode.labelId} • Status: ${preferences.voiceServiceStatus.stateLabel}",
+                    onClick = onOpenVoiceSettings,
+                    testTag = "profile_link_voice_settings"
+                )
+            }
+
+            item {
+                ProfileLinkRow(
                     icon = Icons.Outlined.Settings,
                     title = "Pengaturan",
                     subtitle = "Tema terang/gelap, suara, dan kredensial terenkripsi",
@@ -265,6 +279,16 @@ fun ProfileScreen(
                     subtitle = "Cek status WiFi, mikrofon, SpeechRecognizer id-ID, & IR",
                     onClick = onOpenCapabilities,
                     testTag = "profile_link_capabilities"
+                )
+            }
+
+            item {
+                ProfileLinkRow(
+                    icon = Icons.Outlined.Troubleshoot,
+                    title = "Diagnosa AC Gree",
+                    subtitle = "Uji koneksi WiFi, scan broadcast/unicast, protokol V1/V2, bind, & status",
+                    onClick = onOpenGreeDiagnostics,
+                    testTag = "profile_link_gree_diagnostics"
                 )
             }
 

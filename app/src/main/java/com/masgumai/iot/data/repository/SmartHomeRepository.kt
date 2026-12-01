@@ -1,6 +1,8 @@
 package com.masgumai.iot.data.repository
 
 import com.masgumai.iot.core.driver.DriverRegistry
+import com.masgumai.iot.core.driver.PersistentRemoteDriver
+import com.masgumai.iot.core.driver.RemoteSessionStatus
 import com.masgumai.iot.core.model.AutomationRule
 import com.masgumai.iot.core.model.Command
 import com.masgumai.iot.core.model.CommandHistoryEntry
@@ -8,18 +10,27 @@ import com.masgumai.iot.core.model.Device
 import com.masgumai.iot.core.model.DeviceState
 import com.masgumai.iot.core.model.Room
 import com.masgumai.iot.core.model.Scene
+import com.masgumai.iot.core.model.TvApp
 import com.masgumai.iot.data.local.AutomationRuleDao
 import com.masgumai.iot.data.local.CommandHistoryDao
 import com.masgumai.iot.data.local.DeviceDao
+import com.masgumai.iot.data.local.ModelMappers.encodeCapabilities
+import com.masgumai.iot.data.local.ModelMappers.encodeMetadata
 import com.masgumai.iot.data.local.ModelMappers.encodeState
 import com.masgumai.iot.data.local.ModelMappers.toDomain
 import com.masgumai.iot.data.local.ModelMappers.toEntity
 import com.masgumai.iot.data.local.RoomDao
 import com.masgumai.iot.data.local.SceneDao
+import com.masgumai.iot.drivers.gree.GreeDriver
+import com.masgumai.iot.drivers.lgwebos.LgWebOsDriver
+import com.masgumai.iot.drivers.onvif.OnvifCameraDriver
+import com.masgumai.iot.drivers.onvif.OnvifProtocol
 import com.masgumai.iot.security.CredentialStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,7 +43,10 @@ class SmartHomeRepository @Inject constructor(
     private val automationRuleDao: AutomationRuleDao,
     private val commandHistoryDao: CommandHistoryDao,
     private val driverRegistry: DriverRegistry,
-    private val credentialStore: CredentialStore
+    private val credentialStore: CredentialStore,
+    private val greeDriver: GreeDriver,
+    private val lgWebOsDriver: LgWebOsDriver,
+    private val onvifCameraDriver: OnvifCameraDriver
 ) {
     val rooms: Flow<List<Room>> = roomDao.observeAll().map { list ->
         list.map { it.toDomain() }
@@ -53,6 +67,37 @@ class SmartHomeRepository @Inject constructor(
     val commandHistory: Flow<List<CommandHistoryEntry>> = commandHistoryDao.observeRecent().map { list ->
         list.map { it.toDomain() }
     }
+
+    val ipRecoveredNotifications: Flow<String> = merge(
+        lgWebOsDriver.ipRecoveredEvents.map { event ->
+            val existing = deviceDao.getById(event.deviceId)?.toDomain()
+            if (existing != null && existing.address != event.newIp) {
+                val nextMeta = existing.metadata + ("previous_ip" to event.oldIp)
+                deviceDao.updateAddressAndMetadata(
+                    id = existing.id,
+                    address = event.newIp,
+                    metadataJson = encodeMetadata(nextMeta)
+                )
+            }
+            "IP TV berubah, sudah diperbarui"
+        },
+        greeDriver.ipRecoveredEvents.map { event ->
+            val existing = deviceDao.getById(event.deviceId)?.toDomain()
+            if (existing != null && existing.address != event.newIp) {
+                val nextMeta = buildMap {
+                    putAll(existing.metadata)
+                    put("previous_ip", event.oldIp)
+                    event.protocolVersion?.let { put(GreeDriver.META_PROTOCOL, it) }
+                }
+                deviceDao.updateAddressAndMetadata(
+                    id = existing.id,
+                    address = event.newIp,
+                    metadataJson = encodeMetadata(nextMeta)
+                )
+            }
+            "IP AC Gree berubah, sudah diperbarui"
+        }
+    )
 
     suspend fun ensureDefaultRoomsIfEmpty() {
         if (roomDao.count() == 0) {
@@ -92,12 +137,39 @@ class SmartHomeRepository @Inject constructor(
     }
 
     suspend fun deleteDevice(deviceId: String) {
+        (driverRegistry.getDriver(deviceDao.getById(deviceId)?.driverId.orEmpty()) as? PersistentRemoteDriver)
+            ?.closeRemoteSession(deviceId)
         deviceDao.deleteById(deviceId)
         credentialStore.removeDeviceSecrets(deviceId)
     }
 
     suspend fun updateDeviceState(deviceId: String, state: DeviceState) {
         deviceDao.updateStateJson(deviceId, encodeState(state))
+        if (state.isOnline) {
+            upgradeDeviceCapabilitiesIfNeeded(deviceId)
+        }
+    }
+
+    suspend fun updateDeviceMetadata(
+        deviceId: String,
+        transform: (Map<String, String>) -> Map<String, String>
+    ) {
+        val existing = deviceDao.getById(deviceId)?.toDomain() ?: return
+        val nextMeta = transform(existing.metadata)
+        deviceDao.updateAddressAndMetadata(
+            id = existing.id,
+            address = existing.address,
+            metadataJson = encodeMetadata(nextMeta)
+        )
+    }
+
+    suspend fun upgradeDeviceCapabilitiesIfNeeded(deviceId: String) {
+        val existing = deviceDao.getById(deviceId)?.toDomain() ?: return
+        val driver = driverRegistry.getDriver(existing.driverId) ?: return
+        val upgraded = driver.expectedCapabilities(existing) ?: return
+        if (upgraded != existing.capabilities) {
+            deviceDao.updateCapabilitiesJson(existing.id, encodeCapabilities(upgraded))
+        }
     }
 
     fun requiresSecurityConfirmation(device: Device, command: Command): Boolean {
@@ -117,9 +189,13 @@ class SmartHomeRepository @Inject constructor(
         if (result.isSuccess) {
             val nextState = device.state.applyOptimistic(command).copy(isOnline = true)
             deviceDao.updateStateJson(device.id, encodeState(nextState))
+            upgradeDeviceCapabilitiesIfNeeded(device.id)
         }
 
-        if (command !is Command.RefreshState) {
+        val skipHistory = command is Command.RefreshState ||
+            command is Command.PointerMove ||
+            command is Command.PointerScroll
+        if (!skipHistory) {
             recordHistory(
                 device = device,
                 command = command,
@@ -129,6 +205,39 @@ class SmartHomeRepository @Inject constructor(
             )
         }
         return result
+    }
+
+    fun observeRemoteSession(device: Device): Flow<RemoteSessionStatus> {
+        val remoteDriver = driverRegistry.getDriver(device.driverId) as? PersistentRemoteDriver
+            ?: return flowOf(RemoteSessionStatus.Idle)
+        return remoteDriver.observeRemoteSession(device.id)
+    }
+
+    suspend fun openRemoteSession(device: Device) {
+        upgradeDeviceCapabilitiesIfNeeded(device.id)
+        val remoteDriver = driverRegistry.getDriver(device.driverId) as? PersistentRemoteDriver ?: return
+        remoteDriver.openRemoteSession(device)
+    }
+
+    suspend fun closeRemoteSession(device: Device) {
+        val remoteDriver = driverRegistry.getDriver(device.driverId) as? PersistentRemoteDriver ?: return
+        remoteDriver.closeRemoteSession(device.id)
+    }
+
+    suspend fun fetchInstalledApps(device: Device): Result<List<TvApp>> {
+        val remoteDriver = driverRegistry.getDriver(device.driverId) as? PersistentRemoteDriver
+            ?: return Result.failure(UnsupportedOperationException("Driver tidak mendukung daftar aplikasi TV"))
+        return remoteDriver.fetchInstalledApps(device)
+    }
+
+    suspend fun rePairRemote(device: Device): Result<Unit> {
+        val remoteDriver = driverRegistry.getDriver(device.driverId) as? PersistentRemoteDriver
+            ?: return Result.failure(UnsupportedOperationException("Driver tidak mendukung pairing ulang remote"))
+        return remoteDriver.rePairRemote(device)
+    }
+
+    fun resolveCameraStreams(device: Device): Pair<String?, String?> {
+        return onvifCameraDriver.resolveStreamUrls(device)
     }
 
     suspend fun recordHistory(
@@ -144,10 +253,10 @@ class SmartHomeRepository @Inject constructor(
                 timestampMillis = System.currentTimeMillis(),
                 deviceId = device.id,
                 deviceName = device.name,
-                commandText = command.describeId(),
+                commandText = OnvifProtocol.maskRtspPassword(command.describeId()),
                 source = source,
                 success = success,
-                errorMessage = errorMessage
+                errorMessage = errorMessage?.let { OnvifProtocol.maskRtspPassword(it) }
             ).toEntity()
         )
     }

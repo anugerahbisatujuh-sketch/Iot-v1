@@ -43,7 +43,13 @@ class VoiceCommandParserTest {
         capabilities = listOf(
             Capability.OnOff,
             Capability.Volume,
-            Capability.InputSource(options = listOf("HDMI_1", "HDMI_2", "AV_1"))
+            Capability.InputSource(options = listOf("HDMI_1", "HDMI_2", "AV_1")),
+            Capability.RemoteKeys,
+            Capability.Touchpad,
+            Capability.AppLauncher,
+            Capability.TextInput,
+            Capability.ChannelControl,
+            Capability.MediaControl
         ),
         aliases = listOf("televisi utama")
     )
@@ -185,5 +191,38 @@ class VoiceCommandParserTest {
         val second = results[1] as VoiceParseResult.Matched
         assertEquals(lampuTeras.id, second.device.id)
         assertEquals(Command.SetPower(true), second.command)
+    }
+
+    @Test
+    fun `TV remote implicit voice commands parse volume, mute, HDMI, Netflix, and YouTube`() {
+        val volUp = parser.parse("naikkan volume", allDevices, allRooms) as VoiceParseResult.Matched
+        assertEquals(tvRuangTamu.id, volUp.device.id)
+        assertEquals(Command.VolumeUp, volUp.command)
+
+        val volDown = parser.parse("turunkan volume", allDevices, allRooms) as VoiceParseResult.Matched
+        assertEquals(tvRuangTamu.id, volDown.device.id)
+        assertEquals(Command.VolumeDown, volDown.command)
+
+        val muteTv = parser.parse("bisukan TV", allDevices, allRooms) as VoiceParseResult.Matched
+        assertEquals(tvRuangTamu.id, muteTv.device.id)
+        assertEquals(Command.SetMute(true), muteTv.command)
+
+        val hdmi1 = parser.parse("pindah ke HDMI 1", allDevices, allRooms) as VoiceParseResult.Matched
+        assertEquals(tvRuangTamu.id, hdmi1.device.id)
+        assertEquals(Command.SetInputSource("HDMI_1"), hdmi1.command)
+
+        val netflix = parser.parse("buka Netflix", allDevices, allRooms) as VoiceParseResult.Matched
+        assertEquals(tvRuangTamu.id, netflix.device.id)
+        assertEquals(Command.LaunchApp("netflix", "Netflix"), netflix.command)
+
+        val youtube = parser.parse("buka YouTube", allDevices, allRooms) as VoiceParseResult.Matched
+        assertEquals(tvRuangTamu.id, youtube.device.id)
+        assertEquals(Command.LaunchApp("youtube.leanback.v4", "YouTube"), youtube.command)
+
+        val channelNext = parser.parse("TV channel berikutnya", allDevices, allRooms) as VoiceParseResult.Matched
+        assertEquals(Command.ChannelUp, channelNext.command)
+
+        val pauseTv = parser.parse("jeda TV", allDevices, allRooms) as VoiceParseResult.Matched
+        assertEquals(Command.Media(com.masgumai.iot.core.model.MediaAction.PAUSE), pauseTv.command)
     }
 }

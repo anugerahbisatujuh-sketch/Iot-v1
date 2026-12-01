@@ -153,15 +153,71 @@ Selesai! Secara otomatis:
 | `Capability.VideoStream` | `url: String` | `StartStream`, `StopStream` | Media3 `RtspPlayerView` Live Stream |
 | `Capability.VacuumControl` | `start`, `pause`, `dock` | `VacuumStart`, `VacuumPause`, `VacuumDock` | Tombol Mulai / Jeda / Kembali ke Dock |
 | `Capability.SensorReading` | `unit`, `label` | `RefreshState` | Kartu Pembacaan Telemetri Sensor |
+| `Capability.DisplayLight` | — | `Command.SetDisplayLight(on)` | Switch Lampu Display AC (`Lig`) |
+| `Capability.TurboMode` | — | `Command.SetTurbo(on)` | Switch Mode Turbo AC (`Tur`) |
+| `Capability.QuietMode` | — | `Command.SetQuiet(on)` | Switch Mode Senyap AC (`Quiet`) |
+| `Capability.VerticalSwing` | `options` | `Command.SetVerticalSwing(mode)` | Deretan `FilterChip` Swing Atas-Bawah (`SwUpDn`) |
 
 ---
 
 ## Layer Transport yang Dapat Dipakai Ulang
 
-- **`UdpTransport`**: Broadcast/multicast discovery dengan `WifiManager.MulticastLock`, unicast request/response, dan Wake-on-LAN (`sendWakeOnLan`).
-- **`HttpTransport`**: GET, POST JSON, PUT JSON via OkHttp.
+- **`UdpTransport`**: Broadcast/multicast discovery dengan `WifiManager.MulticastLock`, unicast request/response (`sendAndReceiveOnWifi`), sapuan UDP subnet `/24` khusus interface `TRANSPORT_WIFI` (`sweepUdpPortOnWifi`, maks 32 paralel), pemindaian port TCP khusus WiFi, dan Wake-on-LAN (`sendWakeOnLan`).
+- **`HttpTransport`**: GET, POST JSON, PUT JSON, dan POST XML (`postXml` SOAP 1.1/1.2) via OkHttp.
 - **`WebSocketTransport`**: WebSocket `ws://` dan `wss://` lokal via OkHttp.
 - **`MqttTransport`**: Antarmuka standar untuk implementasi broker MQTT lokal di masa mendatang.
-- **`RtspPlayerView`**: Composable pemutar stream RTSP berbasis Jetpack Media3 ExoPlayer.
+- **`RtspPlayerView`**: Composable pemutar stream RTSP berbasis Jetpack Media3 ExoPlayer (wajib RTP-over-TCP, indikator buffering, dan reconnect otomatis).
 - **`IrTransport`**: Pembungkus aman `ConsumerIrManager` (mengecek `hasIrEmitter()` terlebih dahulu).
 - **`CredentialStore`**: Penyimpanan rahasia terenkripsi menggunakan `EncryptedSharedPreferences` + Android Keystore.
+
+---
+
+## Driver AC Gree (`GreeDriver` & `GreeProtocol`)
+
+- **Dukungan Dual-Protokol (V1 ECB & V2 GCM)**:
+  - `GreeProtocolV1`: AES-128-ECB (`a3K8Bx%2r8Y7#xDh`), amplop `pack` tanpa `tag`.
+  - `GreeProtocolV2`: AES-128-GCM mengacu `greeclimate` 2.1.0+ & `homebridge-gree-airconditioner` (kunci umum `{yxAHAY_Lm6pbC/<`, nonce 12 byte tetap, AAD `qualcomm-test`, serta `pack` & `tag` terpisah dalam Base64).
+  - `GreeBase64.decodeLenient` menoleransi spasi, padding `=` tidak kanonik/hilang/berlebih, serta bit padding akhir non-kanonik.
+  - Deteksi otomatis: respons scan dengan field `tag` dianggap **V2**; jika dekripsi V1 gagal, driver mencoba V2. Pada layar detail AC (bagian **Lanjutan**) tersedia pilihan **Auto / V1 / V2**.
+- **Penemuan & Bind Tahan Gangguan**:
+  - Broadcast UDP ke `255.255.255.255:7000`; jika tidak ada hasil, otomatis menyapu unicast subnet `/24` WiFi aktif (`maxConcurrency = 32`, timeout singkat).
+  - Balasan port `7000` yang gagal didekripsi tetap ditampilkan di layar **Tambah Perangkat** dengan pesan `"AC ditemukan di <IP> tetapi protokolnya belum cocok"` dan tombol **Salin laporan**.
+  - Saat pairing, `scan` dan `bind` dikirim langsung tanpa jeda dengan hingga 3 kali percobaan ulang; kunci AES perangkat disimpan terenkripsi di `CredentialStore`, perintah gagal memicu 1x bind ulang otomatis, dan perubahan IP perangkat dipulihkan otomatis lewat pencocokan MAC (`cid`).
+- **Kontrol Tambahan Opsional**:
+  - `Lig` (`DisplayLight`), `Tur` (`TurboMode`), `Quiet` (`QuietMode`), dan `SwUpDn` (`VerticalSwing`) ditambahkan ke `Capability` perangkat **hanya jika AC melaporkannya** di respons `status`.
+- **Layar Diagnosa AC Gree (`GreeDiagnosticsScreen`)**:
+  - Dapat dibuka dari **Tambah Perangkat**, **Profil**, dan detail AC bagian **Lanjutan**. Menjalankan langkah berurutan `(a)`–`(g)` serta menyusun laporan aman yang dapat disalin (berisi IP, MAC, `ver`, protokol, dan status tiap langkah tanpa kunci/password/token).
+
+---
+
+## Driver CCTV ONVIF / RTSP (`OnvifCameraDriver`)
+
+- **Auto-Scan 3 Jalur Paralel**:
+  1. ONVIF WS-Discovery UDP multicast (`239.255.255.250:3702`, tipe `dn:NetworkVideoTransmitter`).
+  2. mDNS `_rtsp._tcp.` via `NsdManager`.
+  3. Pemindaian port TCP `554` dan `8554` khusus subnet `/24` dari antarmuka WiFi aktif (`TRANSPORT_WIFI`, maks konkurensi `32`, timeout `400ms`, tanpa akses seluler/eksternal).
+  Hasil digabung berdasarkan alamat IP (`ONVIF` memperkaya kandidat `RTSP`).
+- **Pairing & Fallback**:
+  1. Jika mendukung ONVIF SOAP: `GetSystemDateAndTime` (koreksi offset jam kamera) -> `GetCapabilities` -> `GetProfiles` -> `GetStreamUri` dengan header WS-Security `UsernameToken` `PasswordDigest`.
+  2. Jika non-ONVIF: menguji template RTSP umum (Hikvision `/Streaming/Channels/101`, Dahua `/cam/realmonitor?channel=1&subtype=0`, `/stream1`, `/stream2`, `/h264`) lewat `RTSP DESCRIBE` (Basic/Digest) lalu meminta pengguna memilih stream yang berhasil.
+- **Privasi & Keamanan CCTV**:
+  - Username, password, dan URL RTSP berautentikasi **hanya** disimpan di `CredentialStore` (tidak pernah ditulis ke database Room, log, atau `CommandHistory`).
+  - Pengaturan `"Kunci tampilan CCTV dengan biometrik"` aktif secara default sebelum membuka `AppRoute.LiveView`.
+  - Layar `CctvLiveViewScreen` mendukung pemilihan stream **Sub** (default hemat data) / **Utama**, mode layar penuh, serta `FLAG_SECURE` untuk memblokir screenshot.
+
+---
+
+## Mode Kendali Suara: Manual & Suara 24 Jam ("Halo MasGum")
+
+1. **Mode Manual (Default)**:
+   - Tidak menjalankan layanan mikrofon di latar belakang.
+   - Akses cepat melalui tombol mikrofon mengambang di Beranda, **Quick Settings Tile** (`QuickTalkTileService` — `"Bicara ke MasGum"`), serta **App Shortcut statis** (`"Bicara"` di `res/xml/shortcuts.xml`).
+2. **Mode Suara 24 Jam (`VoiceWakeForegroundService`)**:
+   - Berjalan sebagai `@AndroidEntryPoint` Foreground Service dengan `foregroundServiceType="microphone"` hanya atas aksi pengguna saat aplikasi terlihat (kepatuhan Android 14+).
+   - `VoiceBootReceiver` (`BOOT_COMPLETED` & `MY_PACKAGE_REPLACED`) tidak pernah menyalakan mikrofon dari latar belakang; hanya menampilkan notifikasi `"Ketuk untuk melanjutkan mode suara"`.
+   - Notifikasi permanen berprioritas rendah menyediakan tombol `"Jeda 1 jam"` dan `"Matikan"`.
+3. **Arsitektur Pluggable `WakeWordEngine`**:
+   - Default: `SpeechRecognizerWakeEngine`, **wajib 100% on-device** (`SpeechRecognizer.createOnDeviceSpeechRecognizer`, `id-ID`). Mode 24 Jam menolak aktif jika pengenalan on-device / paket Bahasa Indonesia offline tidak tersedia, serta tidak pernah menyimpan atau mengunggah audio.
+   - Titik ekstensi tersedia melalui `OpenWakeWordOnnxPlaceholderEngine` di `WakeWordEngine.kt` untuk engine KWS/ONNX di masa depan tanpa mengubah service atau parser.
+4. **Penjaga Keamanan Perintah Sensitif (`SensitiveVoiceCommandGuard`)**:
+   - Perintah sensitif (`buka gerbang`, `buka kunci pintu`, `lihat CCTV`) **tidak pernah** dieksekusi langsung dari suara latar belakang. Layanan mengirim notifikasi berprioritas tinggi yang membuka aplikasi langsung ke konfirmasi `BiometricPrompt`.

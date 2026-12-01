@@ -18,4 +18,14 @@
     <string name="security_confirm_title">Konfirmasi Keamanan Diperlukan</string>
     <string name="security_biometric_title">Verifikasi Keamanan</string>
     <string name="security_biometric_subtitle">Gunakan sidik jari, wajah, atau PIN perangkat untuk melanjutkan</string>
+
+    <!-- Mode Suara, Tile, dan Shortcut -->
+    <string name="tile_quick_talk_label">Bicara ke MasGum</string>
+    <string name="shortcut_talk_short">Bicara</string>
+    <string name="shortcut_talk_long">Bicara ke MasGum</string>
+    <string name="shortcut_talk_disabled">Kontrol suara tidak tersedia</string>
+    <string name="voice_notif_channel_id">masgum_voice_24h_channel</string>
+    <string name="voice_notif_channel_name">Mode Suara 24 Jam</string>
+    <string name="voice_alert_channel_id">masgum_voice_alert_channel</string>
+    <string name="voice_alert_channel_name">Konfirmasi Keamanan Suara</string>
 </resources>

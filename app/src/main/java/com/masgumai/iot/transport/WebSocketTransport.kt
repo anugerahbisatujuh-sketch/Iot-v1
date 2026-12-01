@@ -15,6 +15,7 @@ import java.net.InetAddress
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.SSLContext
@@ -23,13 +24,20 @@ import javax.net.ssl.X509TrustManager
 
 class WebSocketSession internal constructor(
     private val socket: WebSocket,
-    private val incomingChannel: Channel<String>
+    private val incomingChannel: Channel<String>,
+    private val openFlag: AtomicBoolean
 ) {
     val incoming: Flow<String> = incomingChannel.receiveAsFlow()
 
-    fun send(message: String): Boolean = socket.send(message)
+    val isOpen: Boolean get() = openFlag.get()
+
+    fun send(message: String): Boolean {
+        if (!openFlag.get()) return false
+        return socket.send(message)
+    }
 
     fun close(code: Int = 1000, reason: String = "Ditutup") {
+        openFlag.set(false)
         runCatching { socket.close(code, reason) }
         incomingChannel.close()
     }
@@ -52,12 +60,14 @@ class WebSocketTransport @Inject constructor(
 
         val openDeferred = CompletableDeferred<Unit>()
         val incomingChannel = Channel<String>(Channel.BUFFERED)
+        val openFlag = AtomicBoolean(false)
         val request = Request.Builder().url(url).build()
 
         val socket = client.newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    openFlag.set(true)
                     if (!openDeferred.isCompleted) {
                         openDeferred.complete(Unit)
                     }
@@ -68,15 +78,18 @@ class WebSocketTransport @Inject constructor(
                 }
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    openFlag.set(false)
                     webSocket.close(code, reason)
                     incomingChannel.close()
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    openFlag.set(false)
                     incomingChannel.close()
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    openFlag.set(false)
                     if (!openDeferred.isCompleted) {
                         openDeferred.completeExceptionally(t)
                     }
@@ -88,7 +101,7 @@ class WebSocketTransport @Inject constructor(
         withTimeout(connectTimeoutMs) {
             openDeferred.await()
         }
-        WebSocketSession(socket, incomingChannel)
+        WebSocketSession(socket, incomingChannel, openFlag)
     }
 
     /**

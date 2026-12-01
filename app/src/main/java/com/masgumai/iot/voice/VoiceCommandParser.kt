@@ -4,6 +4,7 @@ import com.masgumai.iot.core.model.Capability
 import com.masgumai.iot.core.model.Command
 import com.masgumai.iot.core.model.Device
 import com.masgumai.iot.core.model.DeviceType
+import com.masgumai.iot.core.model.MediaAction
 import com.masgumai.iot.core.model.Room
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -54,10 +55,12 @@ class VoiceCommandParser @Inject constructor() {
         }.sortedByDescending { it.second }
 
         if (scoredDevices.isEmpty()) {
-            return VoiceParseResult.NoMatch(
-                transcript,
-                "Tidak ditemukan perangkat yang cocok dengan \"$transcript\"."
-            )
+            // Fallback implisit khusus perintah spesifik TV/Media (mis. "buka Netflix", "naikkan volume", "pindah ke HDMI 1")
+            return findImplicitCapabilityMatch(transcript, normalized, devices)
+                ?: VoiceParseResult.NoMatch(
+                    transcript,
+                    "Tidak ditemukan perangkat yang cocok dengan \"$transcript\"."
+                )
         }
 
         val topScore = scoredDevices.first().second
@@ -106,6 +109,33 @@ class VoiceCommandParser @Inject constructor() {
             .split(Regex("""\s*(?:,|\bdan\b|\blalu\b|\bkemudian\b)\s*""", RegexOption.IGNORE_CASE))
             .map { it.trim() }
             .filter { it.isNotBlank() }
+    }
+
+    private fun findImplicitCapabilityMatch(
+        rawTranscript: String,
+        normalizedText: String,
+        devices: List<Device>
+    ): VoiceParseResult? {
+        val matches = devices.mapNotNull { device ->
+            val cmd = parseSpecificMediaOrTvCommand(normalizedText, device.capabilities)
+            if (cmd != null) device to cmd else null
+        }
+        return when {
+            matches.isEmpty() -> null
+            matches.size == 1 -> {
+                val (device, cmd) = matches.first()
+                VoiceParseResult.Matched(
+                    device = device,
+                    command = cmd,
+                    matchedBy = device.type.labelId,
+                    rawText = rawTranscript
+                )
+            }
+            else -> VoiceParseResult.Ambiguous(
+                candidates = matches.map { it.first },
+                rawText = rawTranscript
+            )
+        }
     }
 
     private fun scoreDeviceMatch(
@@ -166,6 +196,57 @@ class VoiceCommandParser @Inject constructor() {
         return bestScore to bestSource
     }
 
+    private fun parseSpecificMediaOrTvCommand(
+        normalizedText: String,
+        capabilities: List<Capability>
+    ): Command? {
+        // Aplikasi TV (cek lebih dulu sebelum OnOff "buka")
+        capabilities.filterIsInstance<Capability.AppLauncher>().firstOrNull()?.let {
+            parseAppLaunchCommand(normalizedText)?.let { return it }
+        }
+
+        // Volume TV / Audio
+        capabilities.filterIsInstance<Capability.Volume>().firstOrNull()?.let {
+            parseVolumeCommand(normalizedText)?.let { return it }
+        }
+
+        // Input source TV (mis. "pindah ke HDMI 1")
+        capabilities.filterIsInstance<Capability.InputSource>().firstOrNull()?.let { inputCap ->
+            val matchedInput = matchOption(normalizedText, inputCap.options)
+            if (matchedInput != null) {
+                return Command.SetInputSource(matchedInput)
+            }
+        }
+
+        // Kontrol Channel TV
+        capabilities.filterIsInstance<Capability.ChannelControl>().firstOrNull()?.let {
+            if (containsAny(normalizedText, "channel naik", "naikkan channel", "channel atas", "channel berikutnya", "saluran berikutnya")) {
+                return Command.ChannelUp
+            }
+            if (containsAny(normalizedText, "channel turun", "turunkan channel", "channel bawah", "channel sebelumnya", "saluran sebelumnya")) {
+                return Command.ChannelDown
+            }
+        }
+
+        // Kontrol Media TV
+        capabilities.filterIsInstance<Capability.MediaControl>().firstOrNull()?.let {
+            if (containsAny(normalizedText, "jeda", "pause")) {
+                return Command.Media(MediaAction.PAUSE)
+            }
+            if (containsAny(normalizedText, "putar", "play", "lanjutkan")) {
+                return Command.Media(MediaAction.PLAY)
+            }
+            if (containsAny(normalizedText, "mundur", "rewind")) {
+                return Command.Media(MediaAction.REWIND)
+            }
+            if (containsAny(normalizedText, "maju cepat", "fast forward")) {
+                return Command.Media(MediaAction.FASTFORWARD)
+            }
+        }
+
+        return null
+    }
+
     private fun parseCommandForCapabilities(
         normalizedText: String,
         capabilities: List<Capability>
@@ -180,7 +261,10 @@ class VoiceCommandParser @Inject constructor() {
             }
         }
 
-        // 2. Suhu AC
+        // 2. Aplikasi TV, Volume, Input, Channel, Media (dicek sebelum OnOff agar "buka Netflix" tidak dianggap SetPower)
+        parseSpecificMediaOrTvCommand(normalizedText, capabilities)?.let { return it }
+
+        // 3. Suhu AC
         capabilities.filterIsInstance<Capability.Temperature>().firstOrNull()?.let { tempCap ->
             val number = extractNumberAfterKeyword(normalizedText, listOf("suhu", "temperatur", "derajat", "ke", "set"))
                 ?: extractStandaloneNumberInRange(normalizedText, tempCap.min..tempCap.max)
@@ -189,7 +273,7 @@ class VoiceCommandParser @Inject constructor() {
             }
         }
 
-        // 3. Kecerahan / Dimmer
+        // 4. Kecerahan / Dimmer
         capabilities.filterIsInstance<Capability.Dimmer>().firstOrNull()?.let { dimCap ->
             if (containsAny(normalizedText, "kecerahan", "redup", "redupkan", "terang", "terangkan", "dimmer", "persen")) {
                 val number = extractFirstNumber(normalizedText)
@@ -199,7 +283,7 @@ class VoiceCommandParser @Inject constructor() {
             }
         }
 
-        // 4. Posisi persen (gorden / gerbang)
+        // 5. Posisi persen (gorden / gerbang)
         capabilities.filterIsInstance<Capability.PositionPercent>().firstOrNull()?.let {
             if (containsAny(normalizedText, "posisi", "persen")) {
                 val number = extractFirstNumber(normalizedText)
@@ -209,36 +293,7 @@ class VoiceCommandParser @Inject constructor() {
             }
         }
 
-        // 5. Volume TV / Audio
-        capabilities.filterIsInstance<Capability.Volume>().firstOrNull()?.let {
-            if (containsAny(normalizedText, "unmute", "aktifkan suara", "nyalakan suara", "buka suara")) {
-                return Command.SetMute(muted = false)
-            }
-            if (containsAny(normalizedText, "mute", "bisukan", "senyapkan", "matikan suara")) {
-                return Command.SetMute(muted = true)
-            }
-            if (containsAny(normalizedText, "naikkan volume", "volume naik", "besarkan volume", "keraskan suara", "besarkan suara", "tambah volume")) {
-                return Command.VolumeUp
-            }
-            if (containsAny(normalizedText, "turunkan volume", "volume turun", "kecilkan volume", "pelankan suara", "kecilkan suara", "kurangi volume")) {
-                return Command.VolumeDown
-            }
-            if (containsAny(normalizedText, "volume", "suara")) {
-                extractFirstNumber(normalizedText)?.let { vol ->
-                    return Command.SetVolume(vol.coerceIn(0, 100))
-                }
-            }
-        }
-
-        // 6. Input source TV
-        capabilities.filterIsInstance<Capability.InputSource>().firstOrNull()?.let { inputCap ->
-            val matchedInput = matchOption(normalizedText, inputCap.options)
-            if (matchedInput != null) {
-                return Command.SetInputSource(matchedInput)
-            }
-        }
-
-        // 7. Mode perangkat (AC / Kipas / dll.)
+        // 6. Mode perangkat (AC / Kipas / dll.)
         capabilities.filterIsInstance<Capability.Mode>().firstOrNull()?.let { modeCap ->
             if (containsAny(normalizedText, "mode", "dingin", "cool", "kering", "dry", "panas", "heat", "otomatis", "auto", "fan")) {
                 val mapped = mapIndonesianMode(normalizedText, modeCap.options)
@@ -246,7 +301,7 @@ class VoiceCommandParser @Inject constructor() {
             }
         }
 
-        // 8. Kecepatan kipas
+        // 7. Kecepatan kipas
         capabilities.filterIsInstance<Capability.FanSpeed>().firstOrNull()?.let { fanCap ->
             if (containsAny(normalizedText, "kipas", "angin", "kecepatan", "speed", "pelan", "sedang", "kencang", "tinggi", "rendah")) {
                 val mapped = mapIndonesianFanSpeed(normalizedText, fanCap.options)
@@ -254,7 +309,47 @@ class VoiceCommandParser @Inject constructor() {
             }
         }
 
-        // 9. Buka / Tutup (gerbang, tirai)
+        // 7.5 Kontrol tambahan AC bila dilaporkan oleh perangkat
+        capabilities.filterIsInstance<Capability.DisplayLight>().firstOrNull()?.let {
+            if (containsAny(normalizedText, "lampu display", "lampu layar", "display ac", "layar ac", "lampu ac")) {
+                if (containsAny(normalizedText, "matikan", "padamkan", "mati", "nonaktifkan", "off")) {
+                    return Command.SetDisplayLight(on = false)
+                }
+                if (containsAny(normalizedText, "nyalakan", "hidupkan", "hidup", "nyala", "aktifkan", "on")) {
+                    return Command.SetDisplayLight(on = true)
+                }
+            }
+        }
+        capabilities.filterIsInstance<Capability.TurboMode>().firstOrNull()?.let {
+            if (containsAny(normalizedText, "turbo")) {
+                if (containsAny(normalizedText, "matikan", "nonaktifkan", "off")) {
+                    return Command.SetTurbo(on = false)
+                }
+                return Command.SetTurbo(on = true)
+            }
+        }
+        capabilities.filterIsInstance<Capability.QuietMode>().firstOrNull()?.let {
+            if (containsAny(normalizedText, "senyap", "quiet", "hening")) {
+                if (containsAny(normalizedText, "matikan", "nonaktifkan", "off")) {
+                    return Command.SetQuiet(on = false)
+                }
+                return Command.SetQuiet(on = true)
+            }
+        }
+        capabilities.filterIsInstance<Capability.VerticalSwing>().firstOrNull()?.let { swingCap ->
+            if (containsAny(normalizedText, "swing", "ayun", "ayunan")) {
+                val matched = matchOption(normalizedText, swingCap.options)
+                if (matched != null) return Command.SetVerticalSwing(matched)
+                if (containsAny(normalizedText, "matikan", "off", "mati")) {
+                    return Command.SetVerticalSwing("Mati")
+                }
+                if (containsAny(normalizedText, "nyalakan", "hidupkan", "aktifkan", "penuh", "on")) {
+                    return Command.SetVerticalSwing("Penuh")
+                }
+            }
+        }
+
+        // 8. Buka / Tutup (gerbang, tirai)
         capabilities.filterIsInstance<Capability.OpenClose>().firstOrNull()?.let {
             if (containsAny(normalizedText, "buka", "open")) {
                 return Command.SetOpenClose(open = true)
@@ -264,7 +359,17 @@ class VoiceCommandParser @Inject constructor() {
             }
         }
 
-        // 10. Robot Pembersih
+        // 8.5. Live View Kamera CCTV
+        capabilities.filterIsInstance<Capability.VideoStream>().firstOrNull()?.let {
+            if (containsAny(normalizedText, "lihat", "tampilkan", "live", "pantau", "buka")) {
+                return Command.StartStream
+            }
+            if (containsAny(normalizedText, "tutup", "henti", "stop", "matikan")) {
+                return Command.StopStream
+            }
+        }
+
+        // 9. Robot Pembersih
         capabilities.filterIsInstance<Capability.VacuumControl>().firstOrNull()?.let {
             if (containsAny(normalizedText, "mulai", "bersihkan", "sapu", "start")) {
                 return Command.VacuumStart
@@ -277,7 +382,7 @@ class VoiceCommandParser @Inject constructor() {
             }
         }
 
-        // 11. On/Off umum
+        // 10. On/Off umum
         capabilities.filterIsInstance<Capability.OnOff>().firstOrNull()?.let {
             if (containsAny(normalizedText, "nyalakan", "hidupkan", "hidup", "nyala", "aktifkan", "buka", "on")) {
                 return Command.SetPower(on = true)
@@ -287,6 +392,44 @@ class VoiceCommandParser @Inject constructor() {
             }
         }
 
+        return null
+    }
+
+    private fun parseVolumeCommand(normalizedText: String): Command? {
+        if (containsAny(normalizedText, "unmute", "aktifkan suara", "nyalakan suara", "buka suara")) {
+            return Command.SetMute(muted = false)
+        }
+        if (containsAny(normalizedText, "mute", "bisukan", "senyapkan", "matikan suara")) {
+            return Command.SetMute(muted = true)
+        }
+        if (containsAny(normalizedText, "naikkan volume", "volume naik", "besarkan volume", "keraskan suara", "besarkan suara", "tambah volume")) {
+            return Command.VolumeUp
+        }
+        if (containsAny(normalizedText, "turunkan volume", "volume turun", "kecilkan volume", "pelankan suara", "kecilkan suara", "kurangi volume")) {
+            return Command.VolumeDown
+        }
+        if (containsAny(normalizedText, "volume", "suara")) {
+            extractFirstNumber(normalizedText)?.let { vol ->
+                return Command.SetVolume(vol.coerceIn(0, 100))
+            }
+        }
+        return null
+    }
+
+    private fun parseAppLaunchCommand(normalizedText: String): Command? {
+        val knownApps = listOf(
+            Triple(listOf("netflix"), "netflix", "Netflix"),
+            Triple(listOf("youtube", "you tube"), "youtube.leanback.v4", "YouTube"),
+            Triple(listOf("prime video", "amazon prime", "prime"), "amazon", "Prime Video"),
+            Triple(listOf("disney", "disney plus", "hotstar"), "com.disney.disneyplus-prod", "Disney+"),
+            Triple(listOf("vidio"), "com.vidio.android.tv", "Vidio"),
+            Triple(listOf("spotify"), "spotify-beehive", "Spotify")
+        )
+        for ((keywords, appId, label) in knownApps) {
+            if (keywords.any { containsPhrase(normalizedText, it) }) {
+                return Command.LaunchApp(appId = appId, appName = label)
+            }
+        }
         return null
     }
 

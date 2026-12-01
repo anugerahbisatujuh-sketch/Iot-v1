@@ -6,13 +6,17 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
 import com.masgumai.iot.security.BiometricAuthManager
 import com.masgumai.iot.security.BiometricStatus
 import com.masgumai.iot.security.CredentialStore
 import com.masgumai.iot.transport.IrTransport
+import com.masgumai.iot.voice.OnDeviceSpeechSupport
 import com.masgumai.iot.voice.SpeechRecognitionManager
+import com.masgumai.iot.voice.SpeechRecognizerWakeEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.runBlocking
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import javax.inject.Inject
@@ -34,6 +38,11 @@ data class PhoneCapabilitiesSnapshot(
     val hasMicrophoneHardware: Boolean,
     val hasRecordAudioPermission: Boolean,
     val isSpeechRecognizerAvailable: Boolean,
+    val onDeviceSpeechSupport: OnDeviceSpeechSupport = OnDeviceSpeechSupport(
+        supported = false,
+        needsIndonesianPackDownload = false,
+        reason = "Belum diperiksa"
+    ),
     val hasIrEmitter: Boolean,
     val biometricStatus: BiometricStatus,
     val isEncryptedStoreReady: Boolean,
@@ -45,6 +54,7 @@ class DeviceCapabilitiesInspector @Inject constructor(
     @ApplicationContext private val context: Context,
     private val irTransport: IrTransport,
     private val speechRecognitionManager: SpeechRecognitionManager,
+    private val speechRecognizerWakeEngine: SpeechRecognizerWakeEngine,
     private val biometricAuthManager: BiometricAuthManager,
     private val credentialStore: CredentialStore
 ) {
@@ -60,6 +70,17 @@ class DeviceCapabilitiesInspector @Inject constructor(
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
         val speechReady = speechRecognitionManager.isAvailable()
+        val onDeviceSupport = runCatching {
+            runBlocking { speechRecognizerWakeEngine.checkOnDeviceIndonesianSupport() }
+        }.getOrElse {
+            val avail = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
+            OnDeviceSpeechSupport(
+                supported = avail,
+                needsIndonesianPackDownload = !avail && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                reason = if (avail) "Siap (on-device)" else "Perlu Android 12+ & paket suara offline Indonesia"
+            )
+        }
         val irSupported = irTransport.hasIrEmitter()
         val bioStatus = biometricAuthManager.checkAvailability()
         val keystoreReady = credentialStore.isEncryptedStorageReady()
@@ -108,11 +129,23 @@ class DeviceCapabilitiesInspector @Inject constructor(
                 title = "SpeechRecognizer (id-ID)",
                 valueText = if (speechReady) "Tersedia (Bawaan Android)" else "Tidak tersedia di perangkat ini",
                 explanation = if (speechReady) {
-                    "Pengenalan suara Bahasa Indonesia bawaan sistem aktif tanpa cloud pihak ketiga."
+                    "Pengenalan suara Bahasa Indonesia bawaan sistem aktif untuk Mode Manual."
                 } else {
                     "Layanan pengenalan suara sistem tidak terpasang; kontrol tombol manual tetap berfungsi penuh."
                 },
                 isSupported = speechReady,
+                isOptional = true
+            ),
+            CapabilityItemStatus(
+                id = "speech_on_device",
+                title = "Suara offline (on-device)",
+                valueText = if (onDeviceSupport.supported) {
+                    "Siap (On-Device id-ID)"
+                } else {
+                    "Belum siap untuk Mode 24 Jam"
+                },
+                explanation = onDeviceSupport.reason,
+                isSupported = onDeviceSupport.supported,
                 isOptional = true
             ),
             CapabilityItemStatus(
@@ -155,6 +188,7 @@ class DeviceCapabilitiesInspector @Inject constructor(
             hasMicrophoneHardware = hasMicHw,
             hasRecordAudioPermission = hasMicPerm,
             isSpeechRecognizerAvailable = speechReady,
+            onDeviceSpeechSupport = onDeviceSupport,
             hasIrEmitter = irSupported,
             biometricStatus = bioStatus,
             isEncryptedStoreReady = keystoreReady,

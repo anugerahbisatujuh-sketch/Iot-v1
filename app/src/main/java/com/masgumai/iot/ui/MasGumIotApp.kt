@@ -72,23 +72,31 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.masgumai.iot.data.preferences.VoiceControlMode
 import com.masgumai.iot.ui.components.MasGumLogo
 import com.masgumai.iot.ui.components.MasGumMascot
 import com.masgumai.iot.ui.components.SecurityConfirmationDialog
 import com.masgumai.iot.ui.screens.AddDeviceScreen
 import com.masgumai.iot.ui.screens.CapabilitiesScreen
+import com.masgumai.iot.ui.screens.CctvLiveViewScreen
+import com.masgumai.iot.ui.screens.GreeDiagnosticsScreen
 import com.masgumai.iot.ui.screens.HistoryScreen
 import com.masgumai.iot.ui.screens.HomeScreen
+import com.masgumai.iot.ui.screens.OfflineVoiceMissingDialog
 import com.masgumai.iot.ui.screens.OnboardingScreen
 import com.masgumai.iot.ui.screens.ProfileScreen
+import com.masgumai.iot.ui.screens.RemoteScreen
 import com.masgumai.iot.ui.screens.RoomsScenesScreen
 import com.masgumai.iot.ui.screens.SettingsScreen
 import com.masgumai.iot.ui.screens.TaglineWithUnderline
+import com.masgumai.iot.ui.screens.VoiceSettingsScreen
 import com.masgumai.iot.ui.theme.BluePrimary
 import com.masgumai.iot.ui.theme.GrayOff
 import com.masgumai.iot.ui.theme.MasGumIotTheme
 import com.masgumai.iot.ui.viewmodel.AddDeviceViewModel
 import com.masgumai.iot.ui.viewmodel.MainViewModel
+import com.masgumai.iot.voice.VoiceLaunchAction
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 
@@ -117,6 +125,18 @@ sealed interface AppRoute {
 
     @Serializable
     data object Settings : AppRoute
+
+    @Serializable
+    data object VoiceSettings : AppRoute
+
+    @Serializable
+    data object GreeDiagnostics : AppRoute
+
+    @Serializable
+    data class Remote(val deviceId: String) : AppRoute
+
+    @Serializable
+    data class LiveView(val deviceId: String) : AppRoute
 }
 
 private data class TopNavItem(
@@ -143,12 +163,20 @@ fun MasGumIotApp(
     val capabilitiesSnapshot by mainViewModel.capabilitiesSnapshot.collectAsStateWithLifecycle()
     val pendingSecurityAction by mainViewModel.pendingSecurityAction.collectAsStateWithLifecycle()
     val commandHistory by mainViewModel.commandHistory.collectAsStateWithLifecycle()
+    val remoteSessionStatus by mainViewModel.remoteSessionStatus.collectAsStateWithLifecycle()
+    val remoteInstalledApps by mainViewModel.remoteInstalledApps.collectAsStateWithLifecycle()
+    val isLoadingRemoteApps by mainViewModel.isLoadingRemoteApps.collectAsStateWithLifecycle()
+    val offlineVoiceMissingDialog by mainViewModel.offlineVoiceMissingDialog.collectAsStateWithLifecycle()
+    val wakeWordTestState by mainViewModel.wakeWordTestState.collectAsStateWithLifecycle()
+    val wakeWordTrainState by mainViewModel.wakeWordTrainState.collectAsStateWithLifecycle()
+    val pendingVoiceLaunchAction by mainViewModel.pendingVoiceLaunchAction.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val navController = rememberNavController()
     val context = LocalContext.current
     val activity = context as? FragmentActivity
 
+    var onboardingVoiceMode by remember { mutableStateOf(VoiceControlMode.MANUAL) }
     var showSplash by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         delay(1000L)
@@ -161,10 +189,37 @@ fun MasGumIotApp(
         }
     }
 
+    LaunchedEffect(Unit) {
+        mainViewModel.liveViewNavigationEvents.collect { deviceId ->
+            navController.navigate(AppRoute.LiveView(deviceId))
+        }
+    }
+
+    LaunchedEffect(pendingVoiceLaunchAction, uiState.preferencesLoaded, showSplash) {
+        val action = pendingVoiceLaunchAction ?: return@LaunchedEffect
+        if (!uiState.preferencesLoaded || showSplash) return@LaunchedEffect
+        if (action is VoiceLaunchAction.ListenNow &&
+            uiState.preferences.onboardingCompleted &&
+            uiState.preferences.capabilitiesChecked
+        ) {
+            navController.navigate(AppRoute.Home) {
+                launchSingleTop = true
+            }
+        }
+        mainViewModel.consumeVoiceLaunchAction(action)
+    }
+
     MasGumIotTheme(
         themeMode = uiState.preferences.themeMode,
         dynamicColor = uiState.preferences.useDynamicColor
     ) {
+        offlineVoiceMissingDialog?.let { missingState ->
+            OfflineVoiceMissingDialog(
+                state = missingState,
+                onDismiss = mainViewModel::dismissOfflineVoiceMissingDialog
+            )
+        }
+
         pendingSecurityAction?.let { pending ->
             SecurityConfirmationDialog(
                 pending = pending,
@@ -193,14 +248,21 @@ fun MasGumIotApp(
         val navBackStackEntry by navController.currentBackStackEntryAsState()
         val currentDestination = navBackStackEntry?.destination
         val isOnOnboarding = currentDestination?.hasRoute<AppRoute.Onboarding>() == true
+        val isOnLiveView = currentDestination?.hasRoute<AppRoute.LiveView>() == true
         val isOnInitialCapabilities =
             currentDestination?.hasRoute<AppRoute.Capabilities>() == true &&
                 !uiState.preferences.capabilitiesChecked
-        val showPrimaryNavigation = startDestination != null && !isOnOnboarding && !isOnInitialCapabilities
+        val showPrimaryNavigation = startDestination != null &&
+            !isOnOnboarding &&
+            !isOnInitialCapabilities &&
+            !isOnLiveView
 
         val subScreenTitle: String? = when {
             currentDestination?.hasRoute<AppRoute.AddDevice>() == true -> "Tambah Perangkat"
             currentDestination?.hasRoute<AppRoute.Settings>() == true -> "Pengaturan"
+            currentDestination?.hasRoute<AppRoute.VoiceSettings>() == true -> "Pengaturan Suara"
+            currentDestination?.hasRoute<AppRoute.GreeDiagnostics>() == true -> "Diagnosa AC Gree"
+            currentDestination?.hasRoute<AppRoute.Remote>() == true -> "Remote TV"
             currentDestination?.hasRoute<AppRoute.Capabilities>() == true &&
                 uiState.preferences.capabilitiesChecked -> "Kemampuan HP"
             else -> null
@@ -240,7 +302,7 @@ fun MasGumIotApp(
                     }
                 },
                 bottomBar = {
-                    if (!useNavRail && showPrimaryNavigation && subScreenTitle == null) {
+                    if (!useNavRail && showPrimaryNavigation && subScreenTitle == null && !isOnLiveView) {
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             tonalElevation = 4.dp,
@@ -354,6 +416,8 @@ fun MasGumIotApp(
                         ) {
                         composable<AppRoute.Onboarding> {
                             OnboardingScreen(
+                                selectedVoiceMode = onboardingVoiceMode,
+                                onSelectVoiceMode = { onboardingVoiceMode = it },
                                 onContinue = {
                                     mainViewModel.markOnboardingCompleted()
                                     mainViewModel.refreshCapabilities()
@@ -371,6 +435,9 @@ fun MasGumIotApp(
                                 onRefresh = { mainViewModel.refreshCapabilities() },
                                 onContinueToHome = {
                                     mainViewModel.markCapabilitiesChecked()
+                                    if (onboardingVoiceMode == VoiceControlMode.ALWAYS_ON_24H) {
+                                        mainViewModel.activate24hVoiceMode()
+                                    }
                                     navController.navigate(AppRoute.Home) {
                                         popUpTo<AppRoute.Capabilities> { inclusive = true }
                                     }
@@ -399,6 +466,21 @@ fun MasGumIotApp(
                                 },
                                 onOpenSettings = {
                                     navController.navigate(AppRoute.Settings)
+                                },
+                                onOpenVoiceSettings = {
+                                    navController.navigate(AppRoute.VoiceSettings)
+                                },
+                                onActivate24hVoice = mainViewModel::activate24hVoiceMode,
+                                onSwitchToManualVoice = mainViewModel::switchToManualVoiceMode,
+                                onPauseVoice24h = mainViewModel::pauseVoice24h,
+                                onResumeVoice24h = mainViewModel::resumeVoice24h,
+                                onOpenRemote = { device ->
+                                    navController.navigate(AppRoute.Remote(device.id))
+                                },
+                                onOpenLiveView = mainViewModel::openCameraLiveView,
+                                onUpdateGreeProtocolMode = mainViewModel::updateGreeProtocolMode,
+                                onOpenGreeDiagnostics = {
+                                    navController.navigate(AppRoute.GreeDiagnostics)
                                 },
                                 onNotify = mainViewModel::notifyMessage
                             )
@@ -433,6 +515,8 @@ fun MasGumIotApp(
                                 onNicknameSave = mainViewModel::setLocalNickname,
                                 onToggleDemoMode = mainViewModel::setDemoMode,
                                 onOpenSettings = { navController.navigate(AppRoute.Settings) },
+                                onOpenVoiceSettings = { navController.navigate(AppRoute.VoiceSettings) },
+                                onOpenGreeDiagnostics = { navController.navigate(AppRoute.GreeDiagnostics) },
                                 onOpenCapabilities = {
                                     mainViewModel.refreshCapabilities()
                                     navController.navigate(AppRoute.Capabilities)
@@ -460,6 +544,17 @@ fun MasGumIotApp(
                                         navController.popBackStack()
                                     }
                                 },
+                                onSelectRtspCandidate = { candidate, baseInput ->
+                                    addViewModel.selectRtspCandidate(candidate, baseInput) { successMsg ->
+                                        mainViewModel.notifyMessage(successMsg)
+                                        navController.popBackStack()
+                                    }
+                                },
+                                onClearRtspCandidates = addViewModel::clearRtspCandidates,
+                                onOpenGreeDiagnostics = {
+                                    navController.navigate(AppRoute.GreeDiagnostics)
+                                },
+                                onNotify = mainViewModel::notifyMessage,
                                 onDismissPairing = addViewModel::dismissPairingDialog,
                                 onDismissUnavailable = addViewModel::dismissUnavailableDialog
                             )
@@ -472,11 +567,89 @@ fun MasGumIotApp(
                                 onThemeModeChange = mainViewModel::setThemeMode,
                                 onDynamicColorChange = mainViewModel::setDynamicColor,
                                 onVoiceFeedbackChange = mainViewModel::setVoiceFeedback,
+                                onUseHardwareVolumeForTvRemoteChange = mainViewModel::setUseHardwareVolumeForTvRemote,
+                                onRequireBiometricForCctvChange = mainViewModel::setRequireBiometricForCctv,
+                                onBlockCctvScreenshotsChange = mainViewModel::setBlockCctvScreenshots,
                                 onClearCredentials = mainViewModel::clearStoredCredentials,
                                 onOpenCapabilities = {
                                     mainViewModel.refreshCapabilities()
                                     navController.navigate(AppRoute.Capabilities)
+                                },
+                                onOpenVoiceSettings = {
+                                    navController.navigate(AppRoute.VoiceSettings)
                                 }
+                            )
+                        }
+
+                        composable<AppRoute.VoiceSettings> {
+                            VoiceSettingsScreen(
+                                preferences = uiState.preferences,
+                                testState = wakeWordTestState,
+                                trainState = wakeWordTrainState,
+                                onActivate24hVoice = mainViewModel::activate24hVoiceMode,
+                                onSwitchToManualVoice = mainViewModel::switchToManualVoiceMode,
+                                onPauseVoice24h = mainViewModel::pauseVoice24h,
+                                onResumeVoice24h = mainViewModel::resumeVoice24h,
+                                onAddAlias = mainViewModel::addWakeWordAlias,
+                                onRemoveAlias = mainViewModel::removeWakeWordAlias,
+                                onResetAliases = mainViewModel::resetWakeWordAliases,
+                                onToggleTest = mainViewModel::toggleWakeWordTest,
+                                onStopTest = mainViewModel::stopWakeWordTest,
+                                onOpenTraining = mainViewModel::openWakeWordTraining,
+                                onCaptureTrainingSample = mainViewModel::captureNextTrainingSample,
+                                onFinishTraining = mainViewModel::finishTrainingAndSave,
+                                onCancelTraining = mainViewModel::cancelWakeWordTraining,
+                                onBeepChange = mainViewModel::setVoiceBeepEnabled,
+                                onVibrateChange = mainViewModel::setVoiceVibrateEnabled,
+                                onTtsChange = mainViewModel::setVoiceTtsResponseEnabled,
+                                onWifiOnlyChange = mainViewModel::setVoiceOnlyOnWifi,
+                                onChargingOnlyChange = mainViewModel::setVoiceOnlyWhileCharging,
+                                onScheduleChange = mainViewModel::setVoiceSchedule,
+                                onNotify = mainViewModel::notifyMessage
+                            )
+                        }
+
+                        composable<AppRoute.GreeDiagnostics> {
+                            GreeDiagnosticsScreen(
+                                onNotify = mainViewModel::notifyMessage
+                            )
+                        }
+
+                        composable<AppRoute.Remote> { backStackEntry ->
+                            val route = backStackEntry.toRoute<AppRoute.Remote>()
+                            val targetDevice = uiState.activeDevices.firstOrNull { it.id == route.deviceId }
+                            RemoteScreen(
+                                device = targetDevice,
+                                sessionStatus = remoteSessionStatus,
+                                installedApps = remoteInstalledApps,
+                                isLoadingApps = isLoadingRemoteApps,
+                                useHardwareVolumeKeys = uiState.preferences.useHardwareVolumeForTvRemote,
+                                onOpenRemoteSession = mainViewModel::openRemoteSession,
+                                onCloseRemoteSession = mainViewModel::closeRemoteSession,
+                                onCommand = { dev, cmd -> mainViewModel.sendCommand(dev, cmd, sourceLabel = "Remote") },
+                                onLoadInstalledApps = mainViewModel::loadInstalledApps,
+                                onRePairRemote = mainViewModel::rePairRemoteTv,
+                                onToggleHardwareVolumeKeys = mainViewModel::setUseHardwareVolumeForTvRemote
+                            )
+                        }
+
+                        composable<AppRoute.LiveView> { backStackEntry ->
+                            val route = backStackEntry.toRoute<AppRoute.LiveView>()
+                            val targetDevice = uiState.activeDevices.firstOrNull { it.id == route.deviceId }
+                            val (subUrl, mainUrl) = remember(targetDevice?.id) {
+                                if (targetDevice != null) {
+                                    mainViewModel.resolveCameraStreams(targetDevice)
+                                } else {
+                                    null to null
+                                }
+                            }
+                            CctvLiveViewScreen(
+                                device = targetDevice,
+                                subStreamUrl = subUrl,
+                                mainStreamUrl = mainUrl,
+                                blockScreenshots = uiState.preferences.blockCctvScreenshots,
+                                onToggleBlockScreenshots = mainViewModel::setBlockCctvScreenshots,
+                                onBack = { navController.popBackStack() }
                             )
                         }
                         }

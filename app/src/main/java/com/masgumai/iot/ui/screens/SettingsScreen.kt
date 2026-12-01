@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material3.AlertDialog
@@ -54,8 +55,12 @@ fun SettingsScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     onDynamicColorChange: (Boolean) -> Unit,
     onVoiceFeedbackChange: (Boolean) -> Unit,
+    onUseHardwareVolumeForTvRemoteChange: (Boolean) -> Unit,
+    onRequireBiometricForCctvChange: (Boolean) -> Unit = {},
+    onBlockCctvScreenshotsChange: (Boolean) -> Unit = {},
     onClearCredentials: () -> Unit,
     onOpenCapabilities: () -> Unit,
+    onOpenVoiceSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var confirmClearCreds by remember { mutableStateOf(false) }
@@ -161,6 +166,28 @@ fun SettingsScreen(
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             )
                         }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Tombol Volume HP untuk Remote TV", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Atur volume TV dengan tombol volume fisik HP saat layar Remote terbuka",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = preferences.useHardwareVolumeForTvRemote,
+                                onCheckedChange = onUseHardwareVolumeForTvRemoteChange,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_hardware_volume_switch")
+                            )
+                        }
                     }
                 }
             }
@@ -182,6 +209,50 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Keamanan & Kredensial Lokal", style = MaterialTheme.typography.titleLarge)
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Kunci tampilan CCTV dengan biometrik", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Minta sidik jari, wajah, atau PIN perangkat sebelum membuka Live View kamera",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = preferences.requireBiometricForCctv,
+                                onCheckedChange = onRequireBiometricForCctvChange,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_cctv_biometric_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Blokir screenshot saat Live View CCTV", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Aktifkan FLAG_SECURE untuk mencegah tangkapan dan rekaman layar di tampilan kamera",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = preferences.blockCctvScreenshots,
+                                onCheckedChange = onBlockCctvScreenshotsChange,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_cctv_flag_secure_switch")
+                            )
+                        }
+
                         Text(
                             text = "Tersimpan $storedCredentialCount entri kredensial terenkripsi (EncryptedSharedPreferences + Android Keystore AES-256).",
                             style = MaterialTheme.typography.bodyMedium,
@@ -198,6 +269,39 @@ fun SettingsScreen(
                             Icon(Icons.Outlined.DeleteSweep, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Hapus Semua Kredensial Tersimpan")
+                        }
+                    }
+                }
+            }
+
+            item {
+                ElevatedCard(
+                    onClick = onOpenVoiceSettings,
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_open_voice_settings")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Pengaturan Suara (Manual & 24 Jam)", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "${preferences.voiceControlMode.labelId} • Layanan: ${preferences.voiceServiceStatus.stateLabel}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -227,7 +331,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Kemampuan HP & Diagnostik", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Periksa WiFi, mikrofon, SpeechRecognizer id-ID, biometrik, dan pemancar IR.",
+                                text = "Periksa WiFi, mikrofon, SpeechRecognizer id-ID, suara offline, biometrik, dan pemancar IR.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

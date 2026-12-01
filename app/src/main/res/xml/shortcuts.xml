@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="bicara_masgum"
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_mic"
+        android:shortcutShortLabel="@string/shortcut_talk_short"
+        android:shortcutLongLabel="@string/shortcut_talk_long"
+        android:shortcutDisabledMessage="@string/shortcut_talk_disabled">
+        <intent
+            android:action="com.masgumai.iot.ACTION_VOICE_LISTEN"
+            android:targetPackage="com.masgumai.iot"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -47,6 +47,12 @@ interface DeviceDao {
     @Query("UPDATE devices SET stateJson = :stateJson WHERE id = :id")
     suspend fun updateStateJson(id: String, stateJson: String)
 
+    @Query("UPDATE devices SET capabilitiesJson = :capabilitiesJson WHERE id = :id")
+    suspend fun updateCapabilitiesJson(id: String, capabilitiesJson: String)
+
+    @Query("UPDATE devices SET address = :address, metadataJson = :metadataJson WHERE id = :id")
+    suspend fun updateAddressAndMetadata(id: String, address: String, metadataJson: String)
+
     @Query("UPDATE devices SET roomId = :roomId WHERE id = :id")
     suspend fun updateRoom(id: String, roomId: String?)
 

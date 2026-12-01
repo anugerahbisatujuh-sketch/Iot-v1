@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.DoorSliding
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,12 +73,16 @@ fun HomeDeviceTileCard(
     onCardClick: () -> Unit,
     onCardLongPress: () -> Unit,
     onQuickAction: (Command) -> Unit,
+    onOpenRemote: (() -> Unit)? = null,
+    onOpenLiveView: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
     val isOffline = !device.state.isOnline
     val isDemo = device.metadata["demo"] == "true"
     val hasOnOff = device.capabilities.any { it is Capability.OnOff }
+    val supportsRemote = device.type == DeviceType.TV ||
+        device.capabilities.any { it is Capability.RemoteKeys || it is Capability.Touchpad }
 
     val isVisualActive = when (device.type) {
         DeviceType.GATE -> device.state.isOpen == true
@@ -166,7 +171,9 @@ fun HomeDeviceTileCard(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         when {
-                            device.type == DeviceType.CAMERA && !hasOnOff -> onCardClick()
+                            device.type == DeviceType.CAMERA && !hasOnOff -> {
+                                onOpenLiveView?.invoke() ?: onCardClick()
+                            }
                             device.type == DeviceType.GATE && !hasOnOff -> {
                                 onQuickAction(Command.SetOpenClose(open = !(device.state.isOpen ?: false)))
                             }
@@ -206,6 +213,66 @@ fun HomeDeviceTileCard(
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
+                    }
+                }
+
+                if (supportsRemote && onOpenRemote != null) {
+                    Surface(
+                        onClick = onOpenRemote,
+                        shape = RoundedCornerShape(50),
+                        color = BluePrimary.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .minimumInteractiveComponentSize()
+                            .testTag("tile_remote_${device.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SettingsRemote,
+                                contentDescription = "Buka Remote ${device.name}",
+                                tint = BluePrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Remote",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BluePrimary
+                            )
+                        }
+                    }
+                } else if (device.type == DeviceType.CAMERA && onOpenLiveView != null) {
+                    Surface(
+                        onClick = onOpenLiveView,
+                        shape = RoundedCornerShape(50),
+                        color = BluePrimary.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .minimumInteractiveComponentSize()
+                            .testTag("tile_camera_view_${device.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Visibility,
+                                contentDescription = "Lihat Live View ${device.name}",
+                                tint = BluePrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Lihat",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BluePrimary
+                            )
+                        }
                     }
                 }
             }
@@ -265,7 +332,7 @@ private fun resolveStatusPill(device: Device, hasOnOff: Boolean): Triple<String,
             }
         }
         device.type == DeviceType.CAMERA && !hasOnOff -> {
-            Triple("ONLINE", GreenOnContainer, GreenOn)
+            Triple("LIVE", GreenOn, Color.White)
         }
         device.state.isOn == true -> {
             Triple("ON", GreenOn, Color.White)

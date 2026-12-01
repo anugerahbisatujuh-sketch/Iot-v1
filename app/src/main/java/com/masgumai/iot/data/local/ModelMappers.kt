@@ -66,6 +66,10 @@ object ModelMappers {
 
     fun encodeState(state: DeviceState): String = json.encodeToString(state)
 
+    fun encodeCapabilities(capabilities: List<Capability>): String = json.encodeToString(capabilities)
+
+    fun encodeMetadata(metadata: Map<String, String>): String = json.encodeToString(metadata)
+
     fun SceneWithActions.toDomain(): Scene = Scene(
         id = scene.id,
         name = scene.name,
